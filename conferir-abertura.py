@@ -1,0 +1,115 @@
+"""Executar em uma VM Windows descartável, sem uma instalação anterior."""
+import ctypes as ct
+from ctypes import wintypes as wt
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import winreg
+
+u = ct.windll.user32
+k = ct.windll.kernel32
+cb = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+u.EnumWindows.argtypes = [cb, wt.LPARAM]
+u.GetWindowThreadProcessId.argtypes = [wt.HWND, ct.POINTER(wt.DWORD)]
+u.IsWindowVisible.argtypes = [wt.HWND]
+u.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ct.c_int]
+u.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ct.c_int]
+u.GetDlgItem.argtypes = [wt.HWND, ct.c_int]
+u.GetDlgItem.restype = wt.HWND
+u.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+u.SendMessageTimeoutW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM, wt.UINT, wt.UINT, ct.POINTER(ct.c_size_t)]
+k.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+k.OpenProcess.restype = wt.HANDLE
+k.CloseHandle.argtypes = [wt.HANDLE]
+k.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ct.POINTER(wt.DWORD)]
+classes = {'FidelidadeNativaGzeroOS', 'GZeroOSPainelControle'}
+def janelas():
+    result = []
+    @cb
+    def visitar(h, _):
+        if u.IsWindowVisible(h):
+            pid = wt.DWORD()
+            u.GetWindowThreadProcessId(h, ct.byref(pid))
+            classe, titulo = ct.create_unicode_buffer(128), ct.create_unicode_buffer(500)
+            u.GetClassNameW(h, classe, len(classe))
+            u.GetWindowTextW(h, titulo, len(titulo))
+            result.append((h, pid.value, classe.value, titulo.value))
+        return True
+    u.EnumWindows(visitar, 0)
+    return result
+
+def imagem(pid):
+    h = k.OpenProcess(0x1000, False, pid)
+    if h:
+        try:
+            p = ct.create_unicode_buffer(32768)
+            n = wt.DWORD(len(p))
+            if k.QueryFullProcessImageNameW(h, 0, p, ct.byref(n)):
+                return Path(p.value)
+        finally:
+            k.CloseHandle(h)
+
+def visiveis(exe):
+    return [(h,p,c) for h,p,c,_ in janelas() if c in classes and imagem(p)==exe
+            and u.SendMessageTimeoutW(h, 0, 0, 0, 2, 1500, ct.byref(ct.c_size_t()))]
+
+def instalar(setup, exe, repetir=False):
+    print('Iniciando instalador interativo', flush=True)
+    env = dict(os.environ, PATH=os.environ['SystemRoot']+'\\System32;'+os.environ['SystemRoot'])
+    p = subprocess.Popen([setup], env=env)
+    confirmou=False
+    limite=time.monotonic()+85
+    while p.poll() is None and time.monotonic()<limite:
+        for h,pid,c,t in janelas():
+            if pid != p.pid or c != '#32770':
+                continue
+            if u.GetDlgItem(h,6) and u.GetDlgItem(h,7):
+                if not repetir: raise RuntimeError('Instalação existente em máquina descartável')
+                u.PostMessageW(u.GetDlgItem(h,7), 0xf5,0,0)
+            elif (ok:=u.GetDlgItem(h,1)) and u.GetDlgItem(h,0xffff):
+                msg=ct.create_unicode_buffer(1024)
+                u.GetWindowTextW(u.GetDlgItem(h,0xffff),msg,len(msg))
+                print('Instalador:',msg.value,flush=True)
+                confirmou='aberto' in msg.value.lower()
+                u.PostMessageW(ok,0xf5,0,0)
+        time.sleep(.15)
+    print('Código:',p.poll(),'EXE instalado:',exe.exists(),'Janelas:',visiveis(exe),flush=True)
+    assert p.poll()==0 and confirmou and exe.is_file(), 'O instalador não confirmou a abertura'
+    return conferir_painel(exe)
+
+def conferir_painel(exe):
+    for _ in range(80):
+        v=visiveis(exe)
+        if {c for _,_,c in v}==classes:
+            print('Pílula e painel visíveis e responsivos, PID',v[0][1],flush=True)
+            return v[0][1]
+        time.sleep(.15)
+    raise RuntimeError('A pílula e o painel não abriram')
+
+def principal():
+    assert os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted', 'Usar uma VM descartável'
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders') as chave:
+        menu=Path(os.path.expandvars(winreg.QueryValueEx(chave,'Programs')[0]))
+    exe=Path(os.environ['LOCALAPPDATA'])/'Programs/maia/GzeroOS.exe'
+    assert not exe.parent.exists()
+    pid=instalar(sys.argv[1],exe)
+    atalho=menu/'GzeroOS.lnk'
+    assert atalho.is_file()
+    os.startfile(atalho)
+    time.sleep(1)
+    assert conferir_painel(exe)==pid
+    for h,p,c in visiveis(exe):
+        if c=='FidelidadeNativaGzeroOS':u.PostMessageW(h,16,0,0)
+    for _ in range(80):
+        if imagem(pid)!=exe:break
+        time.sleep(.1)
+    assert imagem(pid)!=exe
+    os.startfile(atalho)
+    pid2=conferir_painel(exe)
+    assert pid2!=pid
+    instalar(sys.argv[1],exe,True)
+    print('Concluído: download, instalação, confirmação, reabertura e instalação repetida.')
+
+if __name__=='__main__':principal()
