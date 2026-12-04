@@ -70,7 +70,7 @@ def visiveis(exe):
     return [(h,p,c) for h,p,c,_ in janelas() if c in classes and imagem(p)==exe
             and u.SendMessageTimeoutW(h, 0, 0, 0, 2, 1500, ct.byref(ct.c_size_t()))]
 
-def instalar(setup, exe, repetir=False):
+def instalar(setup, exe, repetir=False, reinstalar=False):
     print('Iniciando instalador interativo', flush=True)
     env = dict(os.environ, PATH=os.environ['SystemRoot']+'\\System32;'+os.environ['SystemRoot'])
     p = subprocess.Popen([setup], env=env)
@@ -86,7 +86,7 @@ def instalar(setup, exe, repetir=False):
                 continue
             if u.GetDlgItem(h,6) and u.GetDlgItem(h,7):
                 if not repetir: raise RuntimeError('Instalação existente em máquina descartável')
-                u.PostMessageW(u.GetDlgItem(h,7), 0xf5,0,0)
+                u.PostMessageW(u.GetDlgItem(h,6 if reinstalar else 7), 0xf5,0,0)
             elif (ok:=u.GetDlgItem(h,1) or u.GetDlgItem(h,2)) and (msg:=texto_dialogo(h)) and ('GZeroOS' in msg or 'instalação' in msg.lower()):
                 print('Instalador:',msg,flush=True)
                 confirmou='está aberto' in msg.lower()
@@ -116,7 +116,43 @@ def principal():
     if atualizar:
         subprocess.run([sys.argv[2],'/S'],check=True,timeout=90)
         assert exe.is_file()
-    pid=instalar(sys.argv[1],exe,atualizar)
+    import json
+    caso = os.environ.get('PERFIL', 'novo')
+    perfil = Path(os.environ['APPDATA']) / 'MAIA'
+    antiga = {'version':1,'profile':{'name':'Perfil sintético','role':'','goals':'','preferences':'','tools':[],'completed':True},
+              'settings':{'browserEnabled':False,'screenshotEnabled':False},'memory':[],'connections':[],'ledger':[]}
+    estado = json.dumps(antiga).encode()
+    copias = {}
+    if caso == 'incompativel':
+        copias = {'state.json':b'{"version":1,','state.backup.json':b'{"version":999}'}
+    elif caso == 'backup':
+        copias = {'state.json':b'{','state.backup.json':estado}
+    elif caso == 'com-bom':
+        copias = {nome:bytes.fromhex('efbbbf')+estado for nome in ('state.json','state.backup.json')}
+    if copias:
+        perfil.mkdir(parents=True,exist_ok=True)
+        for nome in ('budget.json','budget.backup.json'):
+            copias[nome] = b'{"spentUsd":4,"reservedUsd":0,"requests":3}'
+        for nome, dados in copias.items():
+            (perfil/nome).write_bytes(dados)
+
+    def conferir_dados():
+        separado = perfil/'perfil-recuperacao-rust'
+        if caso == 'incompativel':
+            assert separado.is_dir()
+            assert all((perfil/nome).read_bytes()==dados for nome,dados in copias.items())
+            assert any(c=='GZeroOSPainelControle' and 'recuperação' in titulo and imagem(pid)==exe
+                       for _,pid,c,titulo in janelas())
+        else:
+            assert not separado.exists()
+            if copias:
+                for nome in ('state.json','state.backup.json'):
+                    assert json.loads((perfil/nome).read_bytes())['profile']==antiga['profile']
+                for nome in ('budget.json','budget.backup.json'):
+                    assert (perfil/nome).read_bytes()==copias[nome]
+
+    pid=instalar(sys.argv[1],exe,atualizar,reinstalar=caso=='incompativel')
+    conferir_dados()
     atalho=menu/'GzeroOS.lnk'
     assert atalho.is_file()
     os.startfile(atalho)
@@ -132,6 +168,7 @@ def principal():
     pid2=conferir_painel(exe)
     assert pid2!=pid
     instalar(sys.argv[1],exe,True)
+    conferir_dados()
     print('Concluído: download, instalação, confirmação, reabertura e instalação repetida.')
 
 if __name__=='__main__':principal()
