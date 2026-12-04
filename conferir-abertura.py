@@ -16,6 +16,7 @@ u.GetWindowThreadProcessId.argtypes = [wt.HWND, ct.POINTER(wt.DWORD)]
 u.IsWindowVisible.argtypes = [wt.HWND]
 u.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ct.c_int]
 u.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ct.c_int]
+u.EnumChildWindows.argtypes = [wt.HWND,cb,wt.LPARAM]
 u.GetDlgItem.argtypes = [wt.HWND, ct.c_int]
 u.GetDlgItem.restype = wt.HWND
 u.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
@@ -48,7 +49,7 @@ def texto_dialogo(h):
         u.GetClassNameW(control, classe, len(classe))
         if classe.value == 'Static':
             texto = ct.create_unicode_buffer(1200)
-            u.GetWindowTextW(control,texto,len(texto))
+            u.SendMessageTimeoutW(control,0x000d,len(texto),ct.addressof(texto),2,1000,ct.byref(ct.c_size_t()))
             if texto.value: textos.append(texto.value)
         return True
     u.EnumChildWindows(wt.HWND(h),filho,0)
@@ -74,10 +75,14 @@ def instalar(setup, exe, repetir=False):
     env = dict(os.environ, PATH=os.environ['SystemRoot']+'\\System32;'+os.environ['SystemRoot'])
     p = subprocess.Popen([setup], env=env)
     confirmou=False
+    observadas=set()
     limite=time.monotonic()+85
     while p.poll() is None and time.monotonic()<limite:
         for h,pid,c,t in janelas():
-            if pid != p.pid or c != '#32770':
+            if c=='#32770' and h not in observadas:
+                observadas.add(h)
+                print('Diálogo',p.pid,pid,t,'texto:',texto_dialogo(h),'imagem:', imagem(pid),flush=True)
+            if c != '#32770' or (pid != p.pid and imagem(pid) != Path(setup)):
                 continue
             if u.GetDlgItem(h,6) and u.GetDlgItem(h,7):
                 if not repetir: raise RuntimeError('Instalação existente em máquina descartável')
@@ -87,6 +92,7 @@ def instalar(setup, exe, repetir=False):
                 confirmou='está aberto' in msg.lower()
                 u.PostMessageW(ok,0xf5,0,0)
         time.sleep(.15)
+    if p.poll() is None: print('Janelas ao expirar:',janelas(),flush=True)
     print('Código:',p.poll(),'EXE instalado:',exe.exists(),'Janelas:',visiveis(exe),flush=True)
     assert p.poll()==0 and confirmou and exe.is_file(), 'O instalador não confirmou a abertura'
     return conferir_painel(exe)
