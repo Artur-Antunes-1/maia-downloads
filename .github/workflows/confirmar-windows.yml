@@ -7,6 +7,10 @@ permissions:
 jobs:
   abrir:
     runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        perfil: [novo, instalado]
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
@@ -15,8 +19,19 @@ jobs:
       - name: Conferir o download do instalador
         shell: pwsh
         run: |
-          $url='https://github.com/Artur-Antunes-1/maia-downloads/releases/download/v0.8.2-interno.1/GzeroOS-Setup-Windows-x64-r2.exe'
+          $url='https://github.com/Artur-Antunes-1/maia-downloads/releases/download/v0.8.2-interno.1/GzeroOS-Setup-Windows-x64-r3-abertura.exe'
           Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP/GzeroOS-Setup.exe"
-          if ((Get-FileHash "$env:RUNNER_TEMP/GzeroOS-Setup.exe").Hash -ne '1c812800df62899c20280c8aab8ad67fb1087068c058cec3db291e22ed0df71a') { throw 'Download divergente' }
+          if ((Get-FileHash "$env:RUNNER_TEMP/GzeroOS-Setup.exe").Hash -ne '1a7f7f83aecfd5401af63b93a4dae46179ee068f5faac8ddd117bbdbbc1477ae') { throw 'Download divergente' }
       - name: Instalar pelo caminho interativo e abrir pelo atalho
-        run: python conferir-abertura.py "$env:RUNNER_TEMP/GzeroOS-Setup.exe"
+        env:
+          PERFIL: ${{ matrix.perfil }}
+        run: |
+          if ($env:PERFIL -eq 'instalado') {
+            $url='https://github.com/Artur-Antunes-1/maia-downloads/releases/download/v0.8.2-interno.1/GzeroOS-Setup-Windows-x64-r2.exe'
+            Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP/anterior.exe"
+            if ((Get-FileHash "$env:RUNNER_TEMP/anterior.exe").Hash -ne '1c812800df62899c20280c8aab8ad67fb1087068c058cec3db291e22ed0df71a') { throw 'Pacote anterior divergente' }
+            python conferir-abertura.py "$env:RUNNER_TEMP/GzeroOS-Setup.exe" "$env:RUNNER_TEMP/anterior.exe"
+          } else {
+            python conferir-abertura.py "$env:RUNNER_TEMP/GzeroOS-Setup.exe"
+          }
+          exit $LASTEXITCODE

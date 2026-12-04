@@ -40,6 +40,20 @@ def janelas():
     u.EnumWindows(visitar, 0)
     return result
 
+def texto_dialogo(h):
+    textos = []
+    @cb
+    def filho(control, _):
+        classe = ct.create_unicode_buffer(32)
+        u.GetClassNameW(control, classe, len(classe))
+        if classe.value == 'Static':
+            texto = ct.create_unicode_buffer(1200)
+            u.GetWindowTextW(control,texto,len(texto))
+            if texto.value: textos.append(texto.value)
+        return True
+    u.EnumChildWindows(wt.HWND(h),filho,0)
+    return ' '.join(textos)
+
 def imagem(pid):
     h = k.OpenProcess(0x1000, False, pid)
     if h:
@@ -68,11 +82,9 @@ def instalar(setup, exe, repetir=False):
             if u.GetDlgItem(h,6) and u.GetDlgItem(h,7):
                 if not repetir: raise RuntimeError('Instalação existente em máquina descartável')
                 u.PostMessageW(u.GetDlgItem(h,7), 0xf5,0,0)
-            elif (ok:=u.GetDlgItem(h,1)) and u.GetDlgItem(h,0xffff):
-                msg=ct.create_unicode_buffer(1024)
-                u.GetWindowTextW(u.GetDlgItem(h,0xffff),msg,len(msg))
-                print('Instalador:',msg.value,flush=True)
-                confirmou='aberto' in msg.value.lower()
+            elif (ok:=u.GetDlgItem(h,1)) and (msg:=texto_dialogo(h)) and ('GZeroOS' in msg or 'instalação' in msg.lower()):
+                print('Instalador:',msg,flush=True)
+                confirmou='está aberto' in msg.lower()
                 u.PostMessageW(ok,0xf5,0,0)
         time.sleep(.15)
     print('Código:',p.poll(),'EXE instalado:',exe.exists(),'Janelas:',visiveis(exe),flush=True)
@@ -94,7 +106,11 @@ def principal():
         menu=Path(os.path.expandvars(winreg.QueryValueEx(chave,'Programs')[0]))
     exe=Path(os.environ['LOCALAPPDATA'])/'Programs/maia/GzeroOS.exe'
     assert not exe.parent.exists()
-    pid=instalar(sys.argv[1],exe)
+    atualizar = len(sys.argv)>2
+    if atualizar:
+        subprocess.run([sys.argv[2],'/S'],check=True,timeout=90)
+        assert exe.is_file()
+    pid=instalar(sys.argv[1],exe,atualizar)
     atalho=menu/'GzeroOS.lnk'
     assert atalho.is_file()
     os.startfile(atalho)
