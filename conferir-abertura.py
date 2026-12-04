@@ -87,7 +87,7 @@ def instalar(setup, exe, repetir=False):
             if u.GetDlgItem(h,6) and u.GetDlgItem(h,7):
                 if not repetir: raise RuntimeError('Instalação existente em máquina descartável')
                 u.PostMessageW(u.GetDlgItem(h,7), 0xf5,0,0)
-            elif (ok:=u.GetDlgItem(h,1)) and (msg:=texto_dialogo(h)) and ('GZeroOS' in msg or 'instalação' in msg.lower()):
+            elif (ok:=u.GetDlgItem(h,1) or u.GetDlgItem(h,2)) and (msg:=texto_dialogo(h)) and ('GZeroOS' in msg or 'instalação' in msg.lower()):
                 print('Instalador:',msg,flush=True)
                 confirmou='está aberto' in msg.lower()
                 u.PostMessageW(ok,0xf5,0,0)
